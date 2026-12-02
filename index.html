@@ -10,9 +10,11 @@
 <style>
   body{font-family:"Segoe UI",Arial,sans-serif;margin:0;padding:12px;font-size:14px;color:#222}
   h1{font-size:16px;margin:0 0 10px}
-  #drop{border:2px dashed #888;border-radius:8px;padding:18px 8px;text-align:center;cursor:pointer;background:#fafafa}
+  #drop{border:1.5px dashed #888;border-radius:6px;padding:7px 8px;text-align:center;cursor:pointer;background:#fafafa;font-size:12.5px;line-height:1.35}
   #drop.over{background:#e6f0ff;border-color:#2b6cb0}
-  #status{margin:8px 0;font-size:12.5px;min-height:18px}
+  #status{display:none;position:sticky;top:0;z-index:10;margin:8px 0;padding:6px 8px;font-size:12.5px;background:#fff;border:1px solid #ddd;border-radius:5px;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+  #dropOverlay{display:none;position:fixed;top:0;left:0;right:0;bottom:0;z-index:50;background:rgba(43,108,176,.9);color:#fff;font-size:18px;font-weight:700;align-items:center;justify-content:center;text-align:center;pointer-events:none}
+  body.dragging #dropOverlay{display:flex}
   #status.ok{color:#1a7f37}#status.warn{color:#b45309}#status.err{color:#c62828}
   label{display:block;margin:8px 0 2px;font-weight:600;font-size:13px}
   input,textarea{width:100%;box-sizing:border-box;padding:6px;font:inherit;border:1px solid #bbb;border-radius:4px}
@@ -28,7 +30,7 @@
 <body>
 <div id="formView">
   <h1>Nhập công văn đến</h1>
-  <div id="drop">Kéo thả file PDF vào đây<br>(PDF có chữ hoặc PDF scan)<br>hoặc bấm để chọn file</div>
+  <div id="drop">Kéo thả file PDF vào bất kỳ đâu trong bảng này,<br>hoặc bấm vào đây để chọn file</div>
   <input type="file" id="file" accept="application/pdf,.pdf" hidden>
   <div id="status"></div>
   <label for="so">Số văn bản</label><input id="so">
@@ -50,12 +52,13 @@
   <details id="dbgBox" style="margin-top:12px;font-size:12px"><summary>Xem văn bản đọc được (để kiểm tra)</summary><pre id="dbg" style="white-space:pre-wrap;word-break:break-word;font-size:11px"></pre></details>
   <div class="row"><button id="btnSave">Lưu</button><button id="btnCancel">Huỷ bỏ</button></div>
 </div>
+<div id="dropOverlay">Thả file PDF vào đây</div>
 <div id="ver" style="margin-top:10px;font-size:11px;color:#888"></div>
 <div id="wait">
   <div class="big">Chọn vị trí lưu</div>
   <p>Bấm vào ô đầu tiên của hàng cần ghi trong Excel.<br>Dữ liệu sẽ tự điền sang phải.</p>
   <button id="btnBack">Quay lại</button>
 </div>
-<script src="app.js?v=15"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>

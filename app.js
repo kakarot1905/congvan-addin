@@ -5,7 +5,8 @@
   };
 
   var $ = function (id) { return document.getElementById(id); };
-  var VERSION = "15";
+  var VERSION = "1.0";
+  var BUILD = "16";
   var FIELDS = ["so", "kyhieu", "ngay", "coquan", "trichyeu"];
   var pending = null;
 
@@ -14,7 +15,7 @@
     Office.onReady(function () {
       pdfjsLib.GlobalWorkerOptions.workerSrc =
         "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-      if ($("ver")) $("ver").textContent = "Phiên bản " + VERSION;
+      if ($("ver")) { $("ver").textContent = "V" + VERSION; $("ver").title = "Bản dựng " + BUILD; }
       loadSettings();
       if ($("useAI")) {
         $("useAI").checked = SETTINGS.useAI;
@@ -30,18 +31,27 @@
         if (fileInput.files[0]) handleFile(fileInput.files[0]);
         fileInput.value = "";
       });
-      ["dragenter", "dragover"].forEach(function (e) {
-        drop.addEventListener(e, function (ev) { ev.preventDefault(); drop.classList.add("over"); });
-      });
-      ["dragleave", "drop"].forEach(function (e) {
-        drop.addEventListener(e, function (ev) { ev.preventDefault(); drop.classList.remove("over"); });
-      });
-      drop.addEventListener("drop", function (ev) {
-        var f = ev.dataTransfer && ev.dataTransfer.files[0];
-        if (f) handleFile(f);
+      // Nhận file thả vào BẤT KỲ ĐÂU trong bảng (kể cả khi đã cuộn xuống, không còn thấy ô kéo thả)
+      var dragDepth = 0;
+      var isWaiting = function () { return $("wait").style.display === "block"; };
+      document.addEventListener("dragenter", function (e) {
+        e.preventDefault();
+        if (isWaiting()) return;
+        dragDepth++; document.body.classList.add("dragging");
       });
       document.addEventListener("dragover", function (e) { e.preventDefault(); });
-      document.addEventListener("drop", function (e) { e.preventDefault(); });
+      document.addEventListener("dragleave", function (e) {
+        e.preventDefault();
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) document.body.classList.remove("dragging");
+      });
+      document.addEventListener("drop", function (e) {
+        e.preventDefault();
+        dragDepth = 0; document.body.classList.remove("dragging");
+        if (isWaiting()) return; // đang ở bước "Chọn vị trí lưu" thì bỏ qua
+        var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f) handleFile(f);
+      });
       $("btnCancel").addEventListener("click", function () { clearForm(); setStatus("", ""); $("dbg").textContent = ""; });
       $("btnSave").addEventListener("click", onSave);
       FIELDS.forEach(function (f) { $(f).addEventListener("input", updateFileName); });
@@ -56,7 +66,7 @@
     });
   }
 
-  function setStatus(msg, cls) { var s = $("status"); s.textContent = msg; s.className = cls || ""; }
+  function setStatus(msg, cls) { var s = $("status"); s.textContent = msg; s.className = cls || ""; s.style.display = msg ? "block" : "none"; }
   function clearForm() { FIELDS.forEach(function (f) { $(f).value = ""; }); if ($("tenfile")) { $("tenfile").value = ""; tenfileManual = false; updateFileNote(); } }
 
   // ---------- Đọc PDF ----------
