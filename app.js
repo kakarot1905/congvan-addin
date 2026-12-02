@@ -5,7 +5,7 @@
   };
 
   var $ = function (id) { return document.getElementById(id); };
-  var VERSION = "13";
+  var VERSION = "15";
   var FIELDS = ["so", "kyhieu", "ngay", "coquan", "trichyeu"];
   var pending = null;
 
@@ -75,6 +75,71 @@
     return map;
   }
 
+  // Chữ do hệ thống ký số/văn thư điện tử chèn thêm (số văn bản, ngày tháng...) thường nằm trong HÌNH THỨC HIỂN THỊ
+  // của chữ ký số / trường nhập, KHÔNG nằm trong lớp chữ chính của trang.
+  // Cách 1: lấy chữ trực tiếp từ các lệnh vẽ của chú thích (chính xác 100%, không cần OCR).
+  // Cách 2 (dự phòng): giá trị của trường nhập / ô văn bản tự do.
+  async function annotationItems(page) {
+    var out = [], i;
+    try {
+      var mode = pdfjsLib.AnnotationMode ? pdfjsLib.AnnotationMode.ENABLE_STORAGE : 3;
+      var ol = await page.getOperatorList({ annotationMode: mode });
+      var OPS = pdfjsLib.OPS, cur = null;
+      for (i = 0; i < ol.fnArray.length; i++) {
+        var fn = ol.fnArray[i], args = ol.argsArray[i];
+        if (fn === OPS.beginAnnotation) {
+          cur = { rect: args && args[1], text: "" };
+        } else if (fn === OPS.endAnnotation) {
+          if (cur && cur.rect && cur.text.replace(/\s/g, "")) {
+            var r = cur.rect, h = Math.abs(r[3] - r[1]);
+            out.push({ s: cur.text.replace(/\s+/g, " ").trim(), x: Math.min(r[0], r[2]),
+              y: Math.min(r[1], r[3]) + 0.25 * h, w: Math.abs(r[2] - r[0]), h: h, b: false });
+          }
+          cur = null;
+        } else if (cur && (fn === OPS.showText || fn === OPS.showSpacedText)) {
+          (args[0] || []).forEach(function (g) {
+            if (g && typeof g === "object" && typeof g.unicode === "string") cur.text += g.unicode;
+          });
+        }
+      }
+    } catch (e) { /* bỏ qua, dùng cách 2 */ }
+
+    try {
+      var anns = await page.getAnnotations();
+      anns.forEach(function (a) {
+        if (a.annotationType !== 20 && a.annotationType !== 3) return; // 20 = trường nhập, 3 = ô văn bản tự do
+        var text = "";
+        if (typeof a.fieldValue === "string") text = a.fieldValue;
+        else if (Array.isArray(a.fieldValue)) text = a.fieldValue.join(" ");
+        if (!text && a.contentsObj && a.contentsObj.str) text = a.contentsObj.str;
+        if (!text && typeof a.contents === "string") text = a.contents;
+        text = (text || "").replace(/\s+/g, " ").trim();
+        if (!text || !a.rect) return;
+        if (out.some(function (o) { return o.s === text; })) return; // đã lấy ở cách 1
+        var x1 = Math.min(a.rect[0], a.rect[2]), x2 = Math.max(a.rect[0], a.rect[2]);
+        var y1 = Math.min(a.rect[1], a.rect[3]), y2 = Math.max(a.rect[1], a.rect[3]);
+        var hh = y2 - y1;
+        out.push({ s: text, x: x1, y: y1 + 0.25 * hh, w: x2 - x1, h: hh, b: false });
+      });
+    } catch (e) { /* bỏ qua */ }
+    return out;
+  }
+
+  var FIELD_LABEL = { so: "Số", kyhieu: "Ký hiệu", ngay: "Ngày", coquan: "Cơ quan", trichyeu: "Trích yếu" };
+
+  // PDF có lớp chữ nhưng thiếu số/ngày (do bị chèn dưới dạng ảnh/con dấu): dùng OCR đọc phần đầu trang
+  // và CHỈ điền vào những ô đang trống
+  async function completeWithOCR(page, width, r) {
+    var o = await ocrAndParse(page, width);
+    var filled = [];
+    if (o.r) {
+      FIELDS.forEach(function (f) {
+        if (!r[f] && o.r[f]) { r[f] = o.r[f]; filled.push(f); }
+      });
+    }
+    return { filled: filled, debug: o.debug };
+  }
+
   // ---------- OCR cho PDF scan ----------
   var ocrWorker = null, ocrCb = null;
   var OCR_TEXT = {
@@ -136,7 +201,7 @@
     var fctx = full.getContext("2d");
     fctx.fillStyle = "#ffffff";
     fctx.fillRect(0, 0, full.width, full.height);
-    await page.render({ canvasContext: fctx, viewport: vp }).promise;
+    await page.render({ canvasContext: fctx, viewport: vp, annotationMode: (pdfjsLib.AnnotationMode ? pdfjsLib.AnnotationMode.ENABLE_STORAGE : 3) }).promise;
     var cropH = Math.floor(full.height * 0.6);
     var crop = document.createElement("canvas");
     crop.width = full.width; crop.height = cropH;
@@ -221,7 +286,9 @@
           return { s: i.str, x: i.transform[4], y: i.transform[5], w: i.width, h: i.height, b: !!boldMap[i.fontName] };
         });
       var totalChars = items.reduce(function (n, i) { return n + i.s.replace(/\s/g, "").length; }, 0);
-      var scanned = false, usedAI = false, r = null, debugText = "", aiErr = "";
+      var annItems = await annotationItems(page);
+      items = items.concat(annItems);
+      var scanned = false, usedAI = false, r = null, debugText = "", aiErr = "", ocrFilled = [];
       if (SETTINGS.useAI && SETTINGS.apiKey) {
         try {
           setStatus("Đang nhờ AI Claude đọc công văn...", "");
@@ -244,7 +311,21 @@
             return;
           }
         } else {
-          r = parse(items, width); debugText = r.debug;
+          r = parse(items, width);
+          debugText = "Trường nhập/ô tự do đọc được: " + annItems.length + "\n" + r.debug;
+          if (!r.so || !r.ngay) {
+            // Thiếu số/ngày trong lớp chữ -> có thể do hệ thống ký số chèn dưới dạng ảnh/con dấu -> OCR kiểm tra
+            try {
+              setStatus("Chưa thấy " + (!r.so && !r.ngay ? "số và ngày" : (!r.so ? "số" : "ngày")) +
+                " trong lớp chữ của PDF, đang dùng OCR để kiểm tra...", "");
+              var c = await completeWithOCR(page, width, r);
+              ocrFilled = c.filled;
+              debugText = "(OCR bổ sung các ô: " + (c.filled.map(function (f) { return FIELD_LABEL[f]; }).join(", ") || "không có") + ")\n" +
+                debugText + "\n\n" + c.debug;
+            } catch (e) {
+              debugText += "\n(OCR bổ sung lỗi: " + (e && e.message ? e.message : e) + ")";
+            }
+          }
         }
         if (aiErr) debugText = "(AI lỗi: " + aiErr + " -> dùng cách đọc thường)\n" + debugText;
       }
@@ -256,9 +337,10 @@
       var msg = empty ? "Đã điền tự động, còn " + empty + " ô trống - vui lòng kiểm tra." :
         "Đã điền đủ các ô - vui lòng kiểm tra lại trước khi lưu.";
       if (scanned) msg += " (File scan: OCR có thể sai dấu/chữ, hãy kiểm tra kỹ.)";
+      if (ocrFilled.length) msg += " (" + ocrFilled.map(function (f) { return FIELD_LABEL[f]; }).join(", ") + " lấy bằng OCR - hãy kiểm tra kỹ.)";
       if (usedAI) msg = "[AI Claude] " + msg;
       if (aiErr) msg = "AI lỗi: " + aiErr + " - đã dùng cách đọc thường. " + msg;
-      setStatus(msg, empty || scanned || aiErr ? "warn" : "ok");
+      setStatus(msg, empty || scanned || aiErr || ocrFilled.length ? "warn" : "ok");
     } catch (e) {
       setStatus("Lỗi đọc file: " + (e && e.message ? e.message : e), "err");
     }
@@ -360,7 +442,7 @@
     full.width = Math.floor(vp.width); full.height = Math.floor(vp.height);
     var fctx = full.getContext("2d");
     fctx.fillStyle = "#ffffff"; fctx.fillRect(0, 0, full.width, full.height);
-    await page.render({ canvasContext: fctx, viewport: vp }).promise;
+    await page.render({ canvasContext: fctx, viewport: vp, annotationMode: (pdfjsLib.AnnotationMode ? pdfjsLib.AnnotationMode.ENABLE_STORAGE : 3) }).promise;
     var cropH = Math.floor(full.height * 0.6);
     var crop = document.createElement("canvas");
     crop.width = full.width; crop.height = cropH;
@@ -783,5 +865,5 @@
     }
   }
 
-  if (typeof module !== "undefined") module.exports = { parse: parse, ocrAndParse: ocrAndParse, aiExtract: aiExtract, fromAI: fromAI, buildFileName: buildFileName, _s: SETTINGS };
+  if (typeof module !== "undefined") module.exports = { parse: parse, ocrAndParse: ocrAndParse, aiExtract: aiExtract, fromAI: fromAI, buildFileName: buildFileName, annotationItems: annotationItems, completeWithOCR: completeWithOCR, _s: SETTINGS };
 })();
